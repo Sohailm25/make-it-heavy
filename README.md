@@ -91,6 +91,10 @@ AI Generated Questions:
 - Agent 4: "Verify and cross-check information about Pietro Schirano's current role"
 
 Result: Grok heavy-style comprehensive analysis combining all agent perspectives
+
+### Local LLM Mode
+
+Set `MIH_MODE=local` (and optionally `MIH_BASE_URL`, `MIH_API_KEY`, `MIH_MODEL`) to point the orchestrator at a local OpenAI-compatible endpoint. For ChatSH environments, run `bun HeavyGateway.ts` inside `AI-scripts` and set `MIH_BASE_URL` to `http://127.0.0.1:4050/v1` so Make-It-Heavy can reuse the same model plus microsandbox tool routing.
 ```
 
 ## 🏗️ Architecture
@@ -136,10 +140,10 @@ graph TD
 
 | Tool | Purpose | Parameters |
 |------|---------|------------|
-| `search_web` | Web search with DuckDuckGo | `query`, `max_results` |
 | `calculate` | Safe mathematical calculations | `expression` |
 | `read_file` | Read file contents | `path`, `head`, `tail` |
 | `write_file` | Create/overwrite files | `path`, `content` |
+| `tavily.search` | Tavily web search with optional images | `query`, `search_depth`, `include_images`, `max_results` |
 | `mark_task_complete` | Signal task completion | `task_summary`, `completion_message` |
 
 ## ⚙️ Configuration
@@ -170,11 +174,19 @@ orchestrator:
   synthesis_prompt: |
     You have {num_responses} different AI agents that analyzed the same query...
 
-# Tool settings
-search:
+tavily:
+  api_key: "YOUR KEY"
+  endpoint: "https://api.tavily.com/search"
+  search_depth: "basic"
+  include_images: false
   max_results: 5
-  user_agent: "Mozilla/5.0 (compatible; OpenRouter Agent)"
 ```
+
+### Tavily Search Configuration
+
+- Set `TAVILY_API_KEY` (or populate `config.yaml -> tavily.api_key`) with a Tavily token such as `tvly-dev-...`.
+- The orchestrator automatically loads the `tavily.search` tool; agents will call it when they need high-signal web research.
+- To test the underlying MCP integration manually, you can also run `npx -y tavily-mcp@0.1.3` in a separate terminal.
 
 ## 🔧 Development
 

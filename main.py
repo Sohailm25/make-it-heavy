@@ -33,7 +33,7 @@ def main():
             
             print("Agent: Thinking...")
             response = agent.run(user_input)
-            print(f"Agent: {response}")
+            print(f"Agent: {response['content']}")
             
         except KeyboardInterrupt:
             print("\n\nExiting...")

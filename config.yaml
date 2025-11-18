@@ -8,6 +8,14 @@ openrouter:
   # processed together during synthesis. Low context window models may fail or truncate results.
   model: "moonshotai/kimi-k2"
 
+# Optional local model override
+local:
+  enabled: true
+  api_key: "local-mode"
+  base_url: "http://127.0.0.1:4050/v1"
+  model: ""
+  parallel_agents: 4
+
 # System prompt for the agent
 system_prompt: |
   You are a helpful research assistant. When users ask questions that require 
@@ -55,7 +63,12 @@ orchestrator:
     Do NOT call mark_task_complete or any other tools. Do NOT mention that you are synthesizing multiple responses. 
     Simply provide the final synthesized answer directly as your response.
 
-# Search tool settings
-search:
+microsandbox:
+  timeout: 60
+
+tavily:
+  api_key: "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"
+  endpoint: "https://api.tavily.com/search"
+  search_depth: "basic"
+  include_images: false
   max_results: 5
-  user_agent: "Mozilla/5.0 (compatible; OpenRouter Agent)"

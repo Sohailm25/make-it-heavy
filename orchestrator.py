@@ -3,16 +3,19 @@ import yaml
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from agent import OpenRouterAgent
+from runtime import resolve_runtime_settings
 
 class TaskOrchestrator:
-    def __init__(self, config_path="config.yaml", silent=False):
+    def __init__(self, config_path="config.yaml", silent=False, agent_models: Optional[List[str]] = None):
         # Load configuration
         with open(config_path, 'r') as f:
             self.config = yaml.safe_load(f)
         
-        self.num_agents = self.config['orchestrator']['parallel_agents']
+        self.runtime = resolve_runtime_settings(self.config)
+        self.num_agents = self.runtime['parallel_agents']
+        self.agent_models = agent_models
         self.task_timeout = self.config['orchestrator']['task_timeout']
         self.aggregation_strategy = self.config['orchestrator']['aggregation_strategy']
         self.silent = silent
@@ -20,13 +23,14 @@ class TaskOrchestrator:
         # Track agent progress
         self.agent_progress = {}
         self.agent_results = {}
+        self.latest_agent_runs: List[Dict[str, Any]] = []
         self.progress_lock = threading.Lock()
     
     def decompose_task(self, user_input: str, num_agents: int) -> List[str]:
         """Use AI to dynamically generate different questions based on user input"""
         
         # Create question generation agent
-        question_agent = OpenRouterAgent(silent=True)
+        question_agent = OpenRouterAgent(silent=True, runtime_override=self._resolve_agent_runtime(0))
         
         # Get question generation prompt from config
         prompt_template = self.config['orchestrator']['question_generation_prompt']
@@ -44,7 +48,7 @@ class TaskOrchestrator:
             response = question_agent.run(generation_prompt)
             
             # Parse JSON response
-            questions = json.loads(response.strip())
+            questions = json.loads(response['content'].strip())
             
             # Validate we got the right number of questions
             if len(questions) != num_agents:
@@ -77,18 +81,19 @@ class TaskOrchestrator:
             self.update_agent_progress(agent_id, "PROCESSING...")
             
             # Use simple agent like in main.py
-            agent = OpenRouterAgent(silent=True)
+            agent = OpenRouterAgent(silent=True, event_logger=lambda e, aid=agent_id: self._stream_event(aid, e), runtime_override=self._resolve_agent_runtime(agent_id))
             
             start_time = time.time()
             response = agent.run(subtask)
             execution_time = time.time() - start_time
             
-            self.update_agent_progress(agent_id, "COMPLETED", response)
+            self.update_agent_progress(agent_id, "COMPLETED", response['content'])
             
             return {
                 "agent_id": agent_id,
                 "status": "success", 
-                "response": response,
+                "response": response['content'],
+                "events": response.get('events', []),
                 "execution_time": execution_time
             }
             
@@ -98,6 +103,7 @@ class TaskOrchestrator:
                 "agent_id": agent_id,
                 "status": "error",
                 "response": f"Error: {str(e)}",
+                "events": [],
                 "execution_time": 0
             }
     
@@ -149,7 +155,7 @@ class TaskOrchestrator:
         # Get the synthesized response
         try:
             final_answer = synthesis_agent.run(synthesis_prompt)
-            return final_answer
+            return final_answer['content']
         except Exception as e:
             # Log the error for debugging
             print(f"\n🚨 SYNTHESIS FAILED: {str(e)}")
@@ -166,6 +172,9 @@ class TaskOrchestrator:
         """Get current progress status for all agents"""
         with self.progress_lock:
             return self.agent_progress.copy()
+
+    def get_agent_results(self) -> List[Dict[str, Any]]:
+        return list(self.latest_agent_runs)
     
     def orchestrate(self, user_input: str):
         """
@@ -205,6 +214,7 @@ class TaskOrchestrator:
                         "agent_id": agent_id,
                         "status": "timeout",
                         "response": f"Agent {agent_id + 1} timed out or failed: {str(e)}",
+                        "events": [],
                         "execution_time": self.task_timeout
                     })
         
@@ -212,6 +222,46 @@ class TaskOrchestrator:
         agent_results.sort(key=lambda x: x["agent_id"])
         
         # Aggregate results
+        self.latest_agent_runs = list(agent_results)
         final_result = self.aggregate_results(agent_results)
         
         return final_result
+
+    def _resolve_agent_runtime(self, agent_id: int) -> Optional[Dict[str, Any]]:
+        if not self.agent_models:
+            return None
+        if agent_id >= len(self.agent_models):
+            return None
+        override = self.agent_models[agent_id]
+        if not override:
+            return None
+        model_spec = override.strip()
+        if model_spec == 'local':
+            return {
+                'mode': 'local',
+                'base_url': self.runtime['base_url'],
+                'api_key': self.runtime['api_key'],
+                'model': self.runtime['model'],
+                'parallel_agents': 1
+            }
+        return resolve_runtime_settings({
+            **self.config,
+            'override': {
+                'mode': 'custom',
+                'api_key': self.runtime.get('api_key'),
+                'base_url': self.runtime.get('base_url'),
+                'model': model_spec,
+                'parallel_agents': 1
+            }
+        })
+
+    def _stream_event(self, agent_id: int, event: Dict[str, Any]):
+        if self.silent:
+            return
+        kind = event.get('event')
+        prefix = f"[heavy][agent {agent_id + 1}]"
+        if kind == 'tool_call':
+            args_preview = json.dumps(event.get('arguments'))[:200]
+            print(f"{prefix} tool {event.get('tool')} args={args_preview}")
+        elif kind == 'tool_result':
+            print(f"{prefix} result {event.get('tool')}: {event.get('output')}")
